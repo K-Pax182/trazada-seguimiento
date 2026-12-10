@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181b">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Trazada · Seguimiento en directo</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.css">
+<style>
+  :root { --bg: #16181b; --card: #202328; --line: #33373d; --text: #f3f2ee; --mute: #9aa1a8; --red: #e8412c; --ok: #3cc4a8; --warn: #f2a541; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position: fixed; inset: 0; }
+  .card { position: fixed; left: 10px; right: 10px; top: calc(10px + env(safe-area-inset-top)); max-width: 460px; margin: 0 auto; background: rgba(32,35,40,.96);
+    border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.45); z-index: 2; }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .head svg { width: 30px; height: 30px; flex: none; }
+  .who { flex: 1; min-width: 0; }
+  .who b { display: block; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who small { color: var(--mute); }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #1d3a2f; color: #9ff0d6; white-space: nowrap; }
+  .state.stale { background: #4a3a17; color: #ffd98a; } .state.ended { background: #3a2023; color: #ffb3b8; } .state.wait { background: #2a2e34; color: var(--mute); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .state.live .dot { animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(159,240,214,.7); } 70% { box-shadow: 0 0 0 9px rgba(159,240,214,0); } 100% { box-shadow: 0 0 0 0 rgba(159,240,214,0); } }
+  .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .nums div { background: #2a2e34; border-radius: 10px; padding: 6px 8px; text-align: center; }
+  .nums small { display: block; color: var(--mute); font-size: 11px; }
+  .nums b { font-size: 17px; }
+  .msg { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
+  .btns { position: fixed; right: 12px; bottom: calc(26px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; z-index: 2; }
+  .btns button { border: 1px solid var(--line); background: rgba(32,35,40,.96); color: var(--text); border-radius: 12px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btns button.on { border-color: var(--ok); color: var(--ok); }
+  .me { width: 34px; height: 34px; }
+  .me svg { width: 100%; height: 100%; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); transition: transform .4s; }
+  .err { position: fixed; inset: 0; display: grid; place-items: center; padding: 30px; text-align: center; z-index: 3; background: var(--bg); }
+  .err[hidden] { display: none; }
+  .brand { position: fixed; left: 10px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 2; font-size: 12px; color: var(--mute); background: rgba(22,24,27,.8); padding: 3px 8px; border-radius: 8px; }
+  .brand a { color: var(--mute); }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="card" id="card">
+  <div class="head">
+    <svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#16181b"/><path d="M70 370c90 0 90-130 180-130s70 130 150 130 50-200 50-200" fill="none" stroke="#e8412c" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/><circle cx="450" cy="170" r="30" fill="#f3f2ee"/></svg>
+    <div class="who"><b id="rider">…</b><small id="sub"></small></div>
+    <span class="state wait" id="state"><span class="dot"></span><span id="stateTxt"></span></span>
+  </div>
+  <div class="nums" id="nums" hidden>
+    <div><small data-t="speed"></small><b id="spd">–</b></div>
+    <div><small data-t="eta"></small><b id="eta">–</b></div>
+    <div><small data-t="left"></small><b id="left">–</b></div>
+    <div><small data-t="battery"></small><b id="bat">–</b></div>
+  </div>
+  <p class="msg" id="msg"></p>
+</div>
+<div class="btns">
+  <button id="follow" class="on" data-t="follow"></button>
+  <button id="all" data-t="all"></button>
+</div>
+<div class="brand">Trazada · <span data-t="brand"></span></div>
+<div class="err" id="err" hidden><div><h2 id="errTitle"></h2><p id="errText"></p></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+// Trazada · página pública de seguimiento en directo. Sólo lee UN seguimiento con su código secreto
+// (función live_get de la base de datos). La clave es la «publishable»: pública por diseño.
+const SUPABASE_URL = 'https://iwkixxgoyixjyqcbfwms.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_Uab1RsZhZTat_jcbG4iGCw_nk5tU_e9';
+const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const POLL = 15000, STALE = 10 * 60e3;
+
+const CA = /^ca\b/i.test(navigator.language || '') || /[?&]lang=ca\b/.test(location.search);
+const TX = CA ? {
+  speed: 'Velocitat', eta: 'Arribada', left: 'Falten', battery: 'Bateria', follow: 'Seguir', all: 'Veure-ho tot', brand: 'seguiment en directe',
+  live: 'En directe', stale: 'Sense senyal', ended: 'Ha acabat', wait: 'Esperant…', title: 'Seguiment de la ruta',
+  updated: s => `Actualitzat fa ${s}`, nosignal: t => `Sense senyal des de les ${t}. Pot ser una zona sense cobertura.`,
+  waiting: 'Encara no ha enviat cap posició. Apareixerà quan comenci a gravar o navegar.',
+  endedTxt: t => `El seguiment ha acabat a les ${t}.`, bad: 'Enllaç no vàlid', badTxt: 'Revisa que l\'enllaç estigui complet.',
+  gone: 'Seguiment no trobat', goneTxt: 'Aquest enllaç ja no existeix o ha caducat.', net: 'Sense connexió. Ho tornem a provar…',
+  sec: n => `${n} s`, min: n => `${n} min`, until: t => `Enllaç vàlid fins a les ${t}`, dest: n => `Cap a ${n}`,
+} : {
+  speed: 'Velocidad', eta: 'Llegada', left: 'Quedan', battery: 'Batería', follow: 'Seguir', all: 'Verlo todo', brand: 'seguimiento en directo',
+  live: 'En directo', stale: 'Sin señal', ended: 'Ha terminado', wait: 'Esperando…', title: 'Seguimiento de la ruta',
+  updated: s => `Actualizado hace ${s}`, nosignal: t => `Sin señal desde las ${t}. Puede estar en una zona sin cobertura.`,
+  waiting: 'Todavía no ha enviado ninguna posición. Aparecerá cuando empiece a grabar o a navegar.',
+  endedTxt: t => `El seguimiento terminó a las ${t}.`, bad: 'Enlace no válido', badTxt: 'Revisa que el enlace esté completo.',
+  gone: 'Seguimiento no encontrado', goneTxt: 'Este enlace ya no existe o ha caducado.', net: 'Sin conexión. Lo volvemos a intentar…',
+  sec: n => `${n} s`, min: n => `${n} min`, until: t => `Enlace válido hasta las ${t}`, dest: n => `Hacia ${n}`,
+};
+document.documentElement.lang = CA ? 'ca' : 'es';
+document.querySelectorAll('[data-t]').forEach(el => { el.textContent = TX[el.dataset.t]; });
+document.title = `Trazada · ${TX.title}`;
+const $ = id => document.getElementById(id);
+const hhmm = t => new Date(t).toLocaleTimeString(CA ? 'ca-ES' : 'es-ES', { hour: '2-digit', minute: '2-digit' });
+const fail = (t, x) => { $('errTitle').textContent = t; $('errText').textContent = x; $('err').hidden = false; };
+
+const token = new URLSearchParams(location.search).get('t') || '';
+if (!/^[0-9a-f-]{36}$/i.test(token)) fail(TX.bad, TX.badTxt);
+else start();
+
+function start() {
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const map = new maplibregl.Map({ container: 'map', style: STYLE, center: [2.0, 41.7], zoom: 7, attributionControl: { compact: true } });
+  let follow = true, ready = false, data = null, marker = null, fitted = false, clockSkew = 0;
+  map.on('load', () => {
+    map.addSource('plan', { type: 'geojson', data: line([]) });
+    map.addSource('trail', { type: 'geojson', data: line([]) });
+    map.addLayer({ id: 'plan', type: 'line', source: 'plan', paint: { 'line-color': '#5b6168', 'line-width': 5, 'line-dasharray': [1.5, 1.2] }, layout: { 'line-cap': 'round' } });
+    map.addLayer({ id: 'trail-casing', type: 'line', source: 'trail', paint: { 'line-color': '#16181b', 'line-width': 8, 'line-opacity': .5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': '#e8412c', 'line-width': 5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    ready = true; if (data) paint();
+  });
+  map.on('dragstart', () => setFollow(false));
+  function setFollow(on) { follow = on; $('follow').classList.toggle('on', on); if (on && data?.last) map.easeTo({ center: [data.last.lon, data.last.lat], zoom: Math.max(map.getZoom(), 13) }); }
+  $('follow').onclick = () => setFollow(!follow);
+  $('all').onclick = () => { setFollow(false); fitAll(); };
+  function line(coords) { return { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } }; }
+  function fitAll() {
+    const pts = [...(data?.plan || []), ...(data?.trail || []).map(p => [p[0], p[1]]), ...(data?.last ? [[data.last.lat, data.last.lon]] : [])];
+    if (pts.length < 2) return;
+    const b = new maplibregl.LngLatBounds();
+    pts.forEach(p => b.extend([p[1], p[0]]));
+    map.fitBounds(b, { padding: { top: 170, bottom: 60, left: 40, right: 40 }, maxZoom: 14, duration: 600 });
+  }
+  function ago(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 90 ? TX.sec(s) : TX.min(Math.round(s / 60)); }
+
+  async function poll() {
+    try {
+      const { data: d, error } = await sb.rpc('live_get', { t: token });
+      if (error) throw error;
+      if (!d) { fail(TX.gone, TX.goneTxt); return; }
+      clockSkew = Date.now() - Date.parse(d.now);
+      data = d; $('err').hidden = true; paint();
+      if (d.status === 'ended') return;           // ya no hace falta seguir preguntando
+    } catch { $('msg').textContent = TX.net; }
+    setTimeout(poll, POLL);
+  }
+  function setState(kind, text) { $('state').className = `state ${kind}`; $('stateTxt').textContent = text; }
+  function paint() {
+    const d = data;
+    $('rider').textContent = d.rider || 'Trazada';
+    $('sub').textContent = d.name ? d.name : d.expires_at ? TX.until(hhmm(d.expires_at)) : '';
+    if (d.status === 'ended') {
+      setState('ended', TX.ended); $('nums').hidden = true; $('msg').textContent = TX.endedTxt(hhmm(d.ended_at));
+      marker?.remove(); marker = null;
+      if (ready) { map.getSource('trail').setData(line([])); map.getSource('plan').setData(line([])); }
+      return;
+    }
+    const last = d.last, now = Date.now() - clockSkew;
+    const age = d.updated_at ? now - Date.parse(d.updated_at) : Infinity;
+    if (!last) { setState('wait', TX.wait); $('nums').hidden = true; $('msg').textContent = TX.waiting; }
+    else if (age > STALE) { setState('stale', TX.stale); $('msg').textContent = TX.nosignal(hhmm(Date.parse(d.updated_at) + clockSkew)); }
+    else { setState('live', TX.live); $('msg').textContent = `${TX.updated(ago(age))}${d.dest?.name ? ` · ${TX.dest(d.dest.name)}` : ''}`; }
+    if (last) {
+      $('nums').hidden = false;
+      $('spd').textContent = last.spd != null && age <= STALE ? `${Math.round(last.spd)} km/h` : '–';
+      $('eta').textContent = d.dest?.eta ? hhmm(d.dest.eta) : '–';
+      $('left').textContent = d.dest?.remaining != null ? `${(d.dest.remaining / 1000).toFixed(d.dest.remaining < 10000 ? 1 : 0).replace('.', ',')} km` : '–';
+      $('bat').textContent = last.bat != null ? `${last.bat} %` : '–';
+    }
+    if (!ready) return;
+    map.getSource('plan').setData(line((d.plan || []).map(p => [p[1], p[0]])));
+    const tr = (d.trail || []).map(p => [p[1], p[0]]);
+    if (last) tr.push([last.lon, last.lat]);
+    map.getSource('trail').setData(line(tr));
+    if (last) {
+      if (!marker) {
+        const el = document.createElement('div'); el.className = 'me';
+        el.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#e8412c" stroke="#fff" stroke-width="2"/><path d="M12 5l5 12-5-3-5 3z" fill="#fff"/></svg>';
+        marker = new maplibregl.Marker({ element: el }).setLngLat([last.lon, last.lat]).addTo(map);
+      }
+      marker.setLngLat([last.lon, last.lat]);
+      marker.getElement().querySelector('svg').style.transform = `rotate(${last.hdg || 0}deg)`;
+      if (!fitted) { fitted = true; fitAll(); setTimeout(() => follow && map.easeTo({ center: [last.lon, last.lat], zoom: 13 }), 900); }
+      else if (follow) map.easeTo({ center: [last.lon, last.lat], duration: 800 });
+    } else if (!fitted && d.plan?.length) { fitted = true; fitAll(); }
+  }
+  setInterval(() => { if (data && data.status !== 'ended') paint(); }, 10000);   // «hace X s» sigue contando
+  poll();
+}
+</script>
+</body>
+</html>
